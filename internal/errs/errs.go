@@ -32,6 +32,12 @@ func As(err error) *Error {
 	return nil
 }
 
+// IsNotFound reports whether err is a NOT_FOUND *Error.
+func IsNotFound(err error) bool {
+	e := As(err)
+	return e != nil && e.Code == CodeNotFound
+}
+
 func newErr(code Code, status int, msg string) *Error {
 	return &Error{Code: code, Status: status, Message: msg}
 }

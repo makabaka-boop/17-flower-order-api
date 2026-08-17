@@ -101,3 +101,60 @@ func uniqueProductIDs(details []OrderDetailInput) []int64 {
 	}
 	return ids
 }
+
+// ----- After-sales (迭代二) rules -----
+
+var aftersaleReasons = map[string]bool{
+	model.AftersaleReasonShort: true, model.AftersaleReasonDamaged: true,
+	model.AftersaleReasonDelay: true, model.AftersaleReasonOther: true,
+}
+
+var aftersalePlans = map[string]bool{
+	model.AftersalePlanRemake: true, model.AftersalePlanPartialRefund: true,
+	model.AftersalePlanRecordOnly: true,
+}
+
+func ValidateAftersaleReason(reason string) error {
+	if !aftersaleReasons[reason] {
+		return errs.InvalidArgument("invalid aftersale reason: " + reason)
+	}
+	return nil
+}
+
+func ValidateAftersalePlan(plan string) error {
+	if !aftersalePlans[plan] {
+		return errs.InvalidArgument("invalid aftersale plan: " + plan)
+	}
+	return nil
+}
+
+// CanApplyAftersaleToOrder checks that an aftersale may be opened against an
+// order in the given process status: only confirmed or completed orders qualify.
+func CanApplyAftersaleToOrder(status string) error {
+	switch status {
+	case model.OrderConfirmed, model.OrderCompleted:
+		return nil
+	default:
+		return errs.FailedPrecondition("aftersale can only target a confirmed or completed order")
+	}
+}
+
+// ValidateAftersaleTransition enforces the legal status lifecycle:
+// pending_review -> processing (accept), pending_review -> rejected (reject),
+// processing -> completed (complete). All other transitions are rejected.
+func ValidateAftersaleTransition(from, to string) error {
+	switch {
+	case from == model.AftersalePendingReview && to == model.AftersaleProcessing:
+		return nil
+	case from == model.AftersalePendingReview && to == model.AftersaleRejected:
+		return nil
+	case from == model.AftersaleProcessing && to == model.AftersaleCompleted:
+		return nil
+	default:
+		return errs.Conflict(fmt.Sprintf("aftersale cannot transition from %s to %s", from, to))
+	}
+}
+
+func FormatAftersaleNumber(seq int64, t time.Time) string {
+	return fmt.Sprintf("AS%s-%06d", t.UTC().Format("20060102"), seq)
+}

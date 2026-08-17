@@ -45,6 +45,17 @@ type TaskFilter struct {
 	Status             string
 }
 
+// AftersaleFilter drives the paginated aftersale list query.
+type AftersaleFilter struct {
+	Page, PageSize int
+	Number         string
+	OrderID        int64
+	CustomerID     int64
+	Status         string
+	Reason         string
+	Plan           string
+}
+
 type Store interface {
 	Tx(ctx context.Context, fn func(Store) error) error
 	NextOrderNumber(ctx context.Context, now time.Time) (string, error)
@@ -97,6 +108,24 @@ type Store interface {
 	StatsUpcomingDelivery(ctx context.Context, limit int) ([]model.ProductionTask, error)
 	StatsOutstanding(ctx context.Context) (*model.OutstandingSummary, error)
 	StatsHotProducts(ctx context.Context, limit int) ([]model.ProductStat, error)
+
+	// After-sales (迭代二): the Store owns SQL/atomicity only; workflow rules
+	// (status transitions, one-active-per-order, refund caps) live in service.
+	NextAftersaleNumber(ctx context.Context, now time.Time) (string, error)
+	CreateAftersale(ctx context.Context, a *model.Aftersale, details []model.AftersaleDetail, record *model.AftersaleRecord) error
+	GetAftersale(ctx context.Context, id int64) (*model.Aftersale, error)
+	GetAftersaleByOrder(ctx context.Context, orderID int64) (*model.Aftersale, error)
+	GetAftersaleDetails(ctx context.Context, aftersaleID int64) ([]model.AftersaleDetail, error)
+	GetAftersaleRecords(ctx context.Context, aftersaleID int64) ([]model.AftersaleRecord, error)
+	GetAftersaleRefunds(ctx context.Context, aftersaleID int64) ([]model.AftersaleRefund, error)
+	ListAftersales(ctx context.Context, f AftersaleFilter) ([]model.Aftersale, int, error)
+	UpdateAftersaleStatus(ctx context.Context, id int64, fromStatus, toStatus, plan string, now time.Time) error
+	AddAftersaleRefund(ctx context.Context, aftersaleID, orderID int64, amount int64, reason string, now time.Time) error
+	SumOrderRefunds(ctx context.Context, orderID int64) (int64, error)
+	CreateAftersaleRecord(ctx context.Context, r *model.AftersaleRecord) error
+	StatsAftersaleRate(ctx context.Context) (*model.AftersaleRateStat, error)
+	StatsRefundAmount(ctx context.Context) (*model.RefundStat, error)
+	StatsProblemProducts(ctx context.Context, limit int) ([]model.ProblemProductStat, error)
 }
 
 type pgxStore struct {

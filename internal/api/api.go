@@ -64,10 +64,23 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/assign", a.assignTask)
 	mux.HandleFunc("POST /api/tasks/{id}/advance", a.advanceTask)
 
+	mux.HandleFunc("POST /api/aftersales", a.applyAftersale)
+	mux.HandleFunc("GET /api/aftersales", a.listAftersales)
+	mux.HandleFunc("GET /api/aftersales/{id}", a.getAftersale)
+	mux.HandleFunc("POST /api/aftersales/{id}/accept", a.acceptAftersale)
+	mux.HandleFunc("POST /api/aftersales/{id}/reject", a.rejectAftersale)
+	mux.HandleFunc("POST /api/aftersales/{id}/complete", a.completeAftersale)
+	mux.HandleFunc("POST /api/aftersales/{id}/refund", a.refundAftersale)
+	mux.HandleFunc("POST /api/aftersales/{id}/remake", a.remakeAftersale)
+	mux.HandleFunc("GET /api/aftersales/{id}/records", a.aftersaleRecords)
+
 	mux.HandleFunc("GET /api/stats/today-making", a.statsTodayMaking)
 	mux.HandleFunc("GET /api/stats/upcoming-delivery", a.statsUpcomingDelivery)
 	mux.HandleFunc("GET /api/stats/outstanding", a.statsOutstanding)
 	mux.HandleFunc("GET /api/stats/hot-products", a.statsHotProducts)
+	mux.HandleFunc("GET /api/stats/aftersale-rate", a.statsAftersaleRate)
+	mux.HandleFunc("GET /api/stats/refund-amount", a.statsRefundAmount)
+	mux.HandleFunc("GET /api/stats/problem-products", a.statsProblemProducts)
 
 	return a.middleware(mux)
 }

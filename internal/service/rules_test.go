@@ -149,3 +149,106 @@ func TestUniqueProductIDs(t *testing.T) {
 		t.Error("nil should yield empty")
 	}
 }
+
+func TestValidateAftersaleReason(t *testing.T) {
+	for _, r := range []string{model.AftersaleReasonShort, model.AftersaleReasonDamaged, model.AftersaleReasonDelay, model.AftersaleReasonOther} {
+		ok(t, ValidateAftersaleReason(r), true, "reason "+r)
+	}
+	for _, r := range []string{"", "missing", "SHORT"} {
+		err := ValidateAftersaleReason(r)
+		ok(t, err, false, "reason "+r)
+		if err != nil && errs.As(err).Code != errs.CodeInvalidArgument {
+			t.Errorf("reason %q code=%q want INVALID_ARGUMENT", r, errs.As(err).Code)
+		}
+	}
+}
+
+func TestValidateAftersalePlan(t *testing.T) {
+	for _, p := range []string{model.AftersalePlanRemake, model.AftersalePlanPartialRefund, model.AftersalePlanRecordOnly} {
+		ok(t, ValidateAftersalePlan(p), true, "plan "+p)
+	}
+	for _, p := range []string{"", "refund", "remake "} {
+		ok(t, ValidateAftersalePlan(p), false, "plan "+p)
+	}
+}
+
+func TestCanApplyAftersaleToOrder(t *testing.T) {
+	ok(t, CanApplyAftersaleToOrder(model.OrderConfirmed), true, "confirmed")
+	ok(t, CanApplyAftersaleToOrder(model.OrderCompleted), true, "completed")
+	for _, s := range []string{model.OrderPending, model.OrderCancelled} {
+		err := CanApplyAftersaleToOrder(s)
+		ok(t, err, false, "status "+s)
+		if err != nil && errs.As(err).Code != errs.CodeFailedPrecondition {
+			t.Errorf("status %s code=%q want FAILED_PRECONDITION", s, errs.As(err).Code)
+		}
+	}
+}
+
+func TestValidateAftersaleTransition(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		wantErr  bool
+		code     errs.Code
+	}{
+		{model.AftersalePendingReview, model.AftersaleProcessing, false, ""},
+		{model.AftersalePendingReview, model.AftersaleRejected, false, ""},
+		{model.AftersaleProcessing, model.AftersaleCompleted, false, ""},
+		{model.AftersalePendingReview, model.AftersaleCompleted, true, errs.CodeConflict},
+		{model.AftersaleProcessing, model.AftersaleRejected, true, errs.CodeConflict},
+		{model.AftersaleRejected, model.AftersaleProcessing, true, errs.CodeConflict},
+		{model.AftersaleCompleted, model.AftersaleProcessing, true, errs.CodeConflict},
+	} {
+		err := ValidateAftersaleTransition(c.from, c.to)
+		ok(t, err, !c.wantErr, "transition "+c.from+"->"+c.to)
+		if err != nil && errs.As(err).Code != c.code {
+			t.Errorf("transition %s->%s code=%q want %q", c.from, c.to, errs.As(err).Code, c.code)
+		}
+	}
+}
+
+func TestFormatAftersaleNumber(t *testing.T) {
+	t0 := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
+	if g := FormatAftersaleNumber(3, t0); g != "AS20260816-000003" {
+		t.Errorf("number=%q want AS20260816-000003", g)
+	}
+	if !strings.HasPrefix(FormatAftersaleNumber(9999999, t0), "AS20260816-") {
+		t.Error("number prefix mismatch")
+	}
+}
+
+func TestBuildAftersaleDetails(t *testing.T) {
+	detailMap := map[int64]*model.OrderDetail{
+		10: {ID: 10, ProductID: 1, ProductName: "Rose Bouquet", FlowerName: "Rose", UnitPrice: 1500, Quantity: 4},
+		20: {ID: 20, ProductID: 2, ProductName: "Lily Basket", FlowerName: "Lily", UnitPrice: 3000, Quantity: 2},
+	}
+
+	// empty input is allowed (whole-order issue).
+	got, err := buildAftersaleDetails(nil, detailMap)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty input: got=%v err=%v", got, err)
+	}
+
+	// valid: quantities within bounds, snapshots product info.
+	got, err = buildAftersaleDetails([]AftersaleDetailInput{{10, 2}, {20, 2}}, detailMap)
+	if err != nil {
+		t.Fatalf("valid input: err=%v", err)
+	}
+	if len(got) != 2 || got[0].ProductName != "Rose Bouquet" || got[0].UnitPrice != 1500 || got[0].Quantity != 2 {
+		t.Errorf("unexpected details: %+v", got)
+	}
+
+	// quantity must be positive.
+	if _, err := buildAftersaleDetails([]AftersaleDetailInput{{10, 0}}, detailMap); err == nil {
+		t.Error("qty 0 should error")
+	}
+
+	// quantity must not exceed order detail quantity.
+	if _, err := buildAftersaleDetails([]AftersaleDetailInput{{20, 3}}, detailMap); err == nil {
+		t.Error("qty over detail quantity should error")
+	}
+
+	// detail must belong to the order.
+	if _, err := buildAftersaleDetails([]AftersaleDetailInput{{99, 1}}, detailMap); err == nil {
+		t.Error("foreign detail id should error")
+	}
+}
