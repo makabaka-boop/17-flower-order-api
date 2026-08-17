@@ -322,6 +322,13 @@ func (svc *Service) AssignTask(ctx context.Context, taskID, floristID int64, ope
 	if fl.ArchivedAt != nil {
 		return nil, errs.FailedPrecondition("florist is archived")
 	}
+	onDuty, err := svc.store.IsFloristOnDuty(ctx, floristID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !onDuty {
+		return nil, errs.FailedPrecondition("florist is not currently on duty")
+	}
 	if err := svc.store.AssignTask(ctx, taskID, floristID, now); err != nil {
 		return nil, err
 	}
@@ -340,6 +347,16 @@ func (svc *Service) AdvanceTask(ctx context.Context, taskID int64, toStatus, ope
 	if err := ValidateTaskTransition(t.Status, toStatus); err != nil {
 		return nil, err
 	}
+	if t.FloristID == nil {
+		return nil, errs.FailedPrecondition("task must be assigned before operation")
+	}
+	onDuty, err := svc.store.IsFloristOnDuty(ctx, *t.FloristID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !onDuty {
+		return nil, errs.FailedPrecondition("task florist is not currently on duty")
+	}
 	err = svc.store.Tx(ctx, func(s store.Store) error {
 		if err := s.UpdateTaskStatus(ctx, taskID, t.Status, toStatus, now); err != nil {
 			return err
@@ -348,7 +365,15 @@ func (svc *Service) AdvanceTask(ctx context.Context, taskID int64, toStatus, ope
 		if err := s.CreateStatusRecord(ctx, rec); err != nil {
 			return err
 		}
+		if toStatus == model.TaskMaking {
+			if err := s.StartTaskWork(ctx, t, now); err != nil {
+				return err
+			}
+		}
 		if toStatus == model.TaskCompleted {
+			if err := s.FinishTaskWork(ctx, taskID, now); err != nil {
+				return err
+			}
 			return svc.maybeCompleteOrder(ctx, s, t.OrderID, operator, now)
 		}
 		return nil

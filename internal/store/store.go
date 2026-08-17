@@ -45,6 +45,26 @@ type TaskFilter struct {
 	Status             string
 }
 
+type ScheduleFilter struct {
+	Page, PageSize     int
+	FloristID, ShiftID int64
+	Status             string
+	From, To           time.Time
+}
+
+type LeaveFilter struct {
+	Page, PageSize int
+	FloristID      int64
+	Status         string
+	From, To       time.Time
+}
+
+type WorkLogFilter struct {
+	Page, PageSize     int
+	FloristID, OrderID int64
+	From, To           time.Time
+}
+
 type Store interface {
 	Tx(ctx context.Context, fn func(Store) error) error
 	NextOrderNumber(ctx context.Context, now time.Time) (string, error)
@@ -97,6 +117,32 @@ type Store interface {
 	StatsUpcomingDelivery(ctx context.Context, limit int) ([]model.ProductionTask, error)
 	StatsOutstanding(ctx context.Context) (*model.OutstandingSummary, error)
 	StatsHotProducts(ctx context.Context, limit int) ([]model.ProductStat, error)
+
+	CreateShift(ctx context.Context, sh *model.Shift) error
+	GetShift(ctx context.Context, id int64) (*model.Shift, error)
+	UpdateShift(ctx context.Context, sh *model.Shift) error
+	ArchiveShift(ctx context.Context, id int64, version int, now time.Time) error
+	ListShifts(ctx context.Context, f PageFilter) ([]model.Shift, int, error)
+	CreateSchedule(ctx context.Context, sc *model.Schedule, operator string) error
+	GetSchedule(ctx context.Context, id int64) (*model.Schedule, error)
+	ChangeSchedule(ctx context.Context, sc *model.Schedule, operator string) error
+	ListSchedules(ctx context.Context, f ScheduleFilter) ([]model.Schedule, int, error)
+	ListScheduleHistory(ctx context.Context, scheduleID int64) ([]model.ScheduleHistory, error)
+	HasScheduleConflict(ctx context.Context, floristID, excludeID int64, startsAt, endsAt time.Time) (bool, error)
+	HasApprovedLeave(ctx context.Context, floristID int64, startsAt, endsAt time.Time) (bool, error)
+	IsFloristOnDuty(ctx context.Context, floristID int64, at time.Time) (bool, error)
+	CreateLeave(ctx context.Context, leave *model.Leave, operator string) error
+	GetLeave(ctx context.Context, id int64) (*model.Leave, error)
+	ReviewLeave(ctx context.Context, id int64, version int, status, operator, note string, now time.Time) error
+	ListLeaves(ctx context.Context, f LeaveFilter) ([]model.Leave, int, error)
+	ListLeaveHistory(ctx context.Context, leaveID int64) ([]model.LeaveHistory, error)
+	StartTaskWork(ctx context.Context, task *model.ProductionTask, now time.Time) error
+	FinishTaskWork(ctx context.Context, taskID int64, now time.Time) error
+	ListTaskWork(ctx context.Context, f WorkLogFilter) ([]model.TaskWorkLog, int, error)
+	StatsAttendance(ctx context.Context, date time.Time) ([]model.AttendanceStat, error)
+	StatsScheduleGaps(ctx context.Context, date time.Time, required int) ([]model.ScheduleGapStat, error)
+	StatsFloristHours(ctx context.Context, from, to time.Time, limit int) ([]model.WorkloadStat, error)
+	StatsOverdueWorkload(ctx context.Context, limit int) ([]model.OverdueWorkloadStat, error)
 }
 
 type pgxStore struct {

@@ -12,6 +12,21 @@ go test ./...
 
 主要接口包括 `/api/customers`、`/api/flowers`、`/api/products`、`/api/florists`、`/api/orders`、`/api/tasks`、`/api/status-records` 与 `/api/stats/*`。
 
+### 排班与工作量
+
+班次模板使用 `HH:MM` 时刻，跨日班次会在排班日期的次日结束。花艺师必须处于启用、未归档且当前在岗状态才能接收和操作制作任务；任务进入制作中时登记实际开始时间，完成时登记结束时间并计算分钟工时。
+
+```bash
+curl -X POST http://localhost:8122/api/shifts -H 'Content-Type: application/json' -d '{"name":"夜班","start_time":"22:00","end_time":"06:00","cross_day":true,"enabled":true}'
+curl -X POST http://localhost:8122/api/schedules -H 'Content-Type: application/json' -d '{"florist_id":1,"shift_id":1,"work_date":"2026-08-17","operator":"店长"}'
+curl -X POST http://localhost:8122/api/leaves -H 'Content-Type: application/json' -d '{"florist_id":1,"starts_at":"2026-08-20T09:00:00+08:00","ends_at":"2026-08-20T18:00:00+08:00","reason":"事假","operator":"花艺师"}'
+curl 'http://localhost:8122/api/task-work-logs?florist_id=1&page=1&page_size=20'
+curl 'http://localhost:8122/api/stats/attendance?date=2026-08-17'
+curl 'http://localhost:8122/api/stats/schedule-gaps?date=2026-08-17&required=2'
+curl http://localhost:8122/api/stats/florist-hours
+curl http://localhost:8122/api/stats/overdue-workload
+```
+
 ```bash
 curl http://localhost:8122/healthz
 curl -X POST http://localhost:8122/api/customers -H 'Content-Type: application/json' -d '{"name":"张三","phone":"13800000000"}'

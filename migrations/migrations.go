@@ -5,4 +5,9 @@ package migrations
 import _ "embed"
 
 //go:embed 001_init.sql
-var Schema string
+var schemaV1 string
+
+//go:embed 002_scheduling.sql
+var schemaV2 string
+
+var Schema = schemaV1 + "\n" + schemaV2
