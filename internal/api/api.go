@@ -69,6 +69,26 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("GET /api/stats/outstanding", a.statsOutstanding)
 	mux.HandleFunc("GET /api/stats/hot-products", a.statsHotProducts)
 
+	// ---------- iteration 3: delivery ----------
+	a.mountCRUD(mux, "couriers", a.createCourier, a.getCourier, a.updateCourier, a.archiveCourier, a.listCouriers)
+	a.mountCRUD(mux, "zones", a.createZone, a.getZone, a.updateZone, a.archiveZone, a.listZones)
+	mux.HandleFunc("PUT /api/couriers/{id}/zones", a.setCourierZones)
+	mux.HandleFunc("GET /api/couriers/{id}/zones", a.courierZones)
+
+	mux.HandleFunc("POST /api/orders/{id}/dispatch", a.dispatchOrder)
+	mux.HandleFunc("POST /api/deliveries/{id}/reassign", a.reassignDelivery)
+	mux.HandleFunc("POST /api/deliveries/{id}/depart", a.departDelivery)
+	mux.HandleFunc("POST /api/deliveries/{id}/deliver", a.deliverDelivery)
+	mux.HandleFunc("POST /api/deliveries/{id}/fail", a.failDelivery)
+	mux.HandleFunc("GET /api/deliveries", a.listDeliveries)
+	mux.HandleFunc("GET /api/deliveries/{id}", a.getDelivery)
+	mux.HandleFunc("GET /api/deliveries/{id}/tracks", a.deliveryTracks)
+	mux.HandleFunc("GET /api/orders/{id}/delivery", a.orderDelivery)
+
+	mux.HandleFunc("GET /api/stats/today-deliveries", a.statsTodayDeliveries)
+	mux.HandleFunc("GET /api/stats/overdue-deliveries", a.statsOverdueDeliveries)
+	mux.HandleFunc("GET /api/stats/courier-completions", a.statsCourierCompletions)
+
 	return a.middleware(mux)
 }
 

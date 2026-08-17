@@ -45,6 +45,18 @@ type TaskFilter struct {
 	Status             string
 }
 
+// DeliveryFilter drives the paginated delivery-order query. Today/Overdue are
+// independent boolean switches layered on top of the status/courier/order
+// filters.
+type DeliveryFilter struct {
+	Page, PageSize   int
+	OrderID, Courier int64
+	Status           string
+	ZoneID           int64
+	Today            bool // only orders whose delivery_at is on the current date
+	Overdue          bool // only active deliveries whose estimated_at is in the past
+}
+
 type Store interface {
 	Tx(ctx context.Context, fn func(Store) error) error
 	NextOrderNumber(ctx context.Context, now time.Time) (string, error)
@@ -97,6 +109,45 @@ type Store interface {
 	StatsUpcomingDelivery(ctx context.Context, limit int) ([]model.ProductionTask, error)
 	StatsOutstanding(ctx context.Context) (*model.OutstandingSummary, error)
 	StatsHotProducts(ctx context.Context, limit int) ([]model.ProductStat, error)
+
+	// ---------- delivery: couriers ----------
+	CreateCourier(ctx context.Context, c *model.Courier) error
+	GetCourier(ctx context.Context, id int64) (*model.Courier, error)
+	UpdateCourier(ctx context.Context, c *model.Courier) error
+	ArchiveCourier(ctx context.Context, id int64, now time.Time) error
+	ListCouriers(ctx context.Context, f PageFilter) ([]model.Courier, int, error)
+
+	// ---------- delivery: zones ----------
+	CreateZone(ctx context.Context, z *model.DeliveryZone) error
+	GetZone(ctx context.Context, id int64) (*model.DeliveryZone, error)
+	UpdateZone(ctx context.Context, z *model.DeliveryZone) error
+	ArchiveZone(ctx context.Context, id int64, now time.Time) error
+	ListZones(ctx context.Context, f PageFilter) ([]model.DeliveryZone, int, error)
+	GetZonesByIDs(ctx context.Context, ids []int64) (map[int64]*model.DeliveryZone, error)
+
+	// ---------- delivery: courier<->zone mapping ----------
+	SetCourierZones(ctx context.Context, courierID int64, zoneIDs []int64) error
+	GetCourierZones(ctx context.Context, courierID int64) ([]model.DeliveryZone, error)
+
+	// ---------- delivery: orders & tracks ----------
+	NextDeliveryNumber(ctx context.Context, now time.Time) (string, error)
+	CreateDelivery(ctx context.Context, d *model.DeliveryOrder, track *model.DeliveryTrack) error
+	GetDelivery(ctx context.Context, id int64) (*model.DeliveryOrder, error)
+	GetActiveDeliveryByOrder(ctx context.Context, orderID int64) (*model.DeliveryOrder, error)
+	GetLatestDeliveryByOrder(ctx context.Context, orderID int64) (*model.DeliveryOrder, error)
+	ListDeliveries(ctx context.Context, f DeliveryFilter) ([]model.DeliveryOrder, int, error)
+	UpdateDeliveryCourier(ctx context.Context, id, courierID int64, courierName string, now time.Time) error
+	DepartDelivery(ctx context.Context, id int64, now time.Time) error
+	DeliverDelivery(ctx context.Context, id int64, recipient, voucherURL string, signedAt, now time.Time) error
+	FailDelivery(ctx context.Context, id int64, reason string, now time.Time) error
+	CreateDeliveryTrack(ctx context.Context, t *model.DeliveryTrack) error
+	ListDeliveryTracks(ctx context.Context, deliveryID int64) ([]model.DeliveryTrack, error)
+	SetOrderTasksCompleted(ctx context.Context, orderID int64, now time.Time) (int, error)
+
+	// ---------- delivery: stats ----------
+	StatsTodayDeliveries(ctx context.Context) ([]model.DeliveryOrder, error)
+	StatsOverdueDeliveries(ctx context.Context) ([]model.DeliveryOrder, error)
+	StatsCourierCompletions(ctx context.Context) ([]model.CourierStat, error)
 }
 
 type pgxStore struct {

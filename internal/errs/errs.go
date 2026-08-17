@@ -32,6 +32,14 @@ func As(err error) *Error {
 	return nil
 }
 
+// Is reports whether err carries the given code (unwrap-aware).
+func Is(err error, code Code) bool {
+	if e := As(err); e != nil {
+		return e.Code == code
+	}
+	return false
+}
+
 func newErr(code Code, status int, msg string) *Error {
 	return &Error{Code: code, Status: status, Message: msg}
 }
