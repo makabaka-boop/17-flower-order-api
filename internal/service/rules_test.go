@@ -251,4 +251,21 @@ func TestBuildAftersaleDetails(t *testing.T) {
 	if _, err := buildAftersaleDetails([]AftersaleDetailInput{{99, 1}}, detailMap); err == nil {
 		t.Error("foreign detail id should error")
 	}
+
+	// BUG REPRO: the same order detail may be passed twice. Each input alone
+	// stays within the purchased quantity, but their sum overflows it. This
+	// must be rejected so the affected quantity can never exceed what was
+	// bought and the problem-product ranking stays accurate.
+	got, err = buildAftersaleDetails([]AftersaleDetailInput{{10, 3}, {10, 3}}, detailMap)
+	if err == nil {
+		t.Fatalf("duplicate order_detail_id whose sum (6) exceeds bought (4) should be rejected, got %+v", got)
+	}
+	// Boundary: two entries summing exactly to the bought quantity is fine.
+	got, err = buildAftersaleDetails([]AftersaleDetailInput{{10, 2}, {10, 2}}, detailMap)
+	if err != nil {
+		t.Fatalf("duplicate summing exactly to bought quantity should be accepted: %v", err)
+	}
+	if len(got) != 2 || got[0].Quantity != 2 || got[1].Quantity != 2 {
+		t.Errorf("unexpected duplicate details: %+v", got)
+	}
 }

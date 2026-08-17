@@ -14,6 +14,11 @@ CREATE INDEX IF NOT EXISTS idx_aftersale_details_aftersale ON aftersale_details(
 
 CREATE TABLE IF NOT EXISTS aftersale_records (id BIGSERIAL PRIMARY KEY,aftersale_id BIGINT NOT NULL REFERENCES aftersales(id) ON DELETE CASCADE,action TEXT NOT NULL CHECK(action IN('apply','accept','reject','complete','refund','remake')),from_status TEXT NOT NULL DEFAULT '',to_status TEXT NOT NULL DEFAULT '',amount BIGINT NOT NULL DEFAULT 0,plan TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',note TEXT NOT NULL DEFAULT '',operator TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS idx_aftersale_records_aftersale ON aftersale_records(aftersale_id);
+-- A plan=remake aftersale may create its remake tasks/record at most once. The
+-- partial unique index backs this up at the DB level so that two concurrent
+-- remake requests on the same aftersale cannot both insert a remake record (and
+-- thus cannot both create a duplicate set of production tasks).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_aftersale_records_remake ON aftersale_records(aftersale_id) WHERE action='remake';
 
 CREATE TABLE IF NOT EXISTS aftersale_refunds (id BIGSERIAL PRIMARY KEY,aftersale_id BIGINT NOT NULL REFERENCES aftersales(id) ON DELETE CASCADE,order_id BIGINT NOT NULL REFERENCES orders(id),amount BIGINT NOT NULL CHECK(amount>0),reason TEXT NOT NULL DEFAULT '',operator TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS idx_aftersale_refunds_aftersale ON aftersale_refunds(aftersale_id); CREATE INDEX IF NOT EXISTS idx_aftersale_refunds_order ON aftersale_refunds(order_id);

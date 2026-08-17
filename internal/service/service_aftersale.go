@@ -88,6 +88,11 @@ func (svc *Service) ApplyAftersale(ctx context.Context, in ApplyAftersaleInput) 
 
 func buildAftersaleDetails(in []AftersaleDetailInput, detailMap map[int64]*model.OrderDetail) ([]model.AftersaleDetail, error) {
 	out := make([]model.AftersaleDetail, 0, len(in))
+	// Accumulate the affected quantity per order detail so that repeated inputs
+	// referencing the same OrderDetailID can never total more than was bought.
+	// Without this, passing the same detail twice (each within bounds) would
+	// inflate the problem-product quantity and distort the ranking stats.
+	used := make(map[int64]int, len(detailMap))
 	for _, di := range in {
 		if err := ValidateQuantity(di.Quantity); err != nil {
 			return nil, err
@@ -96,9 +101,11 @@ func buildAftersaleDetails(in []AftersaleDetailInput, detailMap map[int64]*model
 		if !ok {
 			return nil, errs.InvalidArgument(fmt.Sprintf("order detail %d does not belong to this order", di.OrderDetailID))
 		}
-		if di.Quantity > od.Quantity {
-			return nil, errs.InvalidArgument(fmt.Sprintf("affected quantity %d exceeds order detail quantity %d", di.Quantity, od.Quantity))
+		total := used[od.ID] + di.Quantity
+		if total > od.Quantity {
+			return nil, errs.InvalidArgument(fmt.Sprintf("affected quantity %d exceeds order detail quantity %d", total, od.Quantity))
 		}
+		used[od.ID] = total
 		out = append(out, model.AftersaleDetail{
 			OrderDetailID: od.ID, ProductID: od.ProductID, ProductName: od.ProductName,
 			FlowerName: od.FlowerName, UnitPrice: od.UnitPrice, Quantity: di.Quantity,
@@ -122,7 +129,7 @@ func (svc *Service) AcceptAftersale(ctx context.Context, id int64, plan, operato
 		return nil, err
 	}
 	record := &model.AftersaleRecord{
-		Action: model.AftersaleActionAccept, FromStatus: a.Status, ToStatus: model.AftersaleProcessing,
+		AftersaleID: id, Action: model.AftersaleActionAccept, FromStatus: a.Status, ToStatus: model.AftersaleProcessing,
 		Plan: plan, Operator: operator, CreatedAt: now,
 	}
 	err = svc.store.Tx(ctx, func(s store.Store) error {
@@ -153,7 +160,7 @@ func (svc *Service) RejectAftersale(ctx context.Context, id int64, reason, opera
 		return nil, err
 	}
 	record := &model.AftersaleRecord{
-		Action: model.AftersaleActionReject, FromStatus: a.Status, ToStatus: model.AftersaleRejected,
+		AftersaleID: id, Action: model.AftersaleActionReject, FromStatus: a.Status, ToStatus: model.AftersaleRejected,
 		Reason: reason, Operator: operator, CreatedAt: now,
 	}
 	err = svc.store.Tx(ctx, func(s store.Store) error {
@@ -179,7 +186,7 @@ func (svc *Service) CompleteAftersale(ctx context.Context, id int64, operator st
 		return nil, err
 	}
 	record := &model.AftersaleRecord{
-		Action: model.AftersaleActionComplete, FromStatus: a.Status, ToStatus: model.AftersaleCompleted,
+		AftersaleID: id, Action: model.AftersaleActionComplete, FromStatus: a.Status, ToStatus: model.AftersaleCompleted,
 		Operator: operator, CreatedAt: now,
 	}
 	err = svc.store.Tx(ctx, func(s store.Store) error {
@@ -228,7 +235,7 @@ func (svc *Service) RefundAftersale(ctx context.Context, id int64, amount int64,
 		return nil, errs.FailedPrecondition("cumulative refund would exceed the order's paid amount")
 	}
 	record := &model.AftersaleRecord{
-		Action: model.AftersaleActionRefund, Amount: amount, Reason: reason,
+		AftersaleID: id, Action: model.AftersaleActionRefund, Amount: amount, Reason: reason,
 		Operator: operator, CreatedAt: now,
 	}
 	err = svc.store.Tx(ctx, func(s store.Store) error {
@@ -283,7 +290,7 @@ func (svc *Service) RemakeAftersale(ctx context.Context, id int64, operator stri
 		})
 	}
 	record := &model.AftersaleRecord{
-		Action: model.AftersaleActionRemake, Plan: model.AftersalePlanRemake,
+		AftersaleID: id, Action: model.AftersaleActionRemake, Plan: model.AftersalePlanRemake,
 		Operator: operator, Note: fmt.Sprintf("created %d remake task(s)", len(tasks)), CreatedAt: now,
 	}
 	err = svc.store.Tx(ctx, func(s store.Store) error {

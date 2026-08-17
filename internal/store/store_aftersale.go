@@ -10,6 +10,8 @@ import (
 
 	"flower-order-api/internal/errs"
 	"flower-order-api/internal/model"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const aftersaleSelectCols = `a.id, a.number, a.order_id, o.number, a.customer_id, c.name,
@@ -232,10 +234,22 @@ func (s *pgxStore) SumOrderRefunds(ctx context.Context, orderID int64) (int64, e
 }
 
 func (s *pgxStore) CreateAftersaleRecord(ctx context.Context, r *model.AftersaleRecord) error {
-	return notFoundOrErr(s.q.QueryRowContext(ctx,
+	err := s.q.QueryRowContext(ctx,
 		`INSERT INTO aftersale_records (aftersale_id, action, from_status, to_status, amount, plan, reason, note, operator, created_at)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-		r.AftersaleID, r.Action, r.FromStatus, r.ToStatus, r.Amount, r.Plan, r.Reason, r.Note, r.Operator, r.CreatedAt).Scan(&r.ID))
+		r.AftersaleID, r.Action, r.FromStatus, r.ToStatus, r.Amount, r.Plan, r.Reason, r.Note, r.Operator, r.CreatedAt).Scan(&r.ID)
+	if err != nil {
+		// The partial unique index idx_aftersale_records_remake lets at most one
+		// 'remake' record exist per aftersale. A unique violation (23505) means a
+		// concurrent remake already inserted one, so translate it to CONFLICT; the
+		// enclosing transaction rolls back the duplicate tasks created earlier.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return errs.Conflict("remake tasks have already been created for this aftersale")
+		}
+		return notFoundOrErr(err)
+	}
+	return nil
 }
 
 func (s *pgxStore) aftersaleConflict(ctx context.Context, id int64, msg string) error {
