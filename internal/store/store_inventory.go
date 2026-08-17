@@ -196,6 +196,18 @@ func (s *pgxStore) ConsumeReservations(ctx context.Context, taskID int64) error 
 		return err
 	}
 	for _, r := range items {
+		// Lock the batch row and enforce the business constraint that expired
+		// batches may only be scrapped, never consumed. A reservation made
+		// against a batch that has since expired must not be drawn down here.
+		var expired bool
+		if err := s.q.QueryRowContext(ctx,
+			`SELECT expiry_date < current_date FROM purchase_batches WHERE id=$1 FOR UPDATE`, r.batch).
+			Scan(&expired); err != nil {
+			return notFoundOrErr(err)
+		}
+		if expired {
+			return errs.FailedPrecondition(fmt.Sprintf("batch %d has expired; expired batches must be scrapped", r.batch))
+		}
 		res, err := s.q.ExecContext(ctx,
 			`UPDATE purchase_batches SET reserved=reserved-$1, updated_at=now()
 			 WHERE id=$2 AND reserved>=$1`, r.qty, r.batch)
@@ -205,9 +217,16 @@ func (s *pgxStore) ConsumeReservations(ctx context.Context, taskID int64) error 
 		if n, _ := res.RowsAffected(); n == 0 {
 			return errs.Conflict(fmt.Sprintf("batch %d has no reserved stock to consume", r.batch))
 		}
-		if _, err := s.q.ExecContext(ctx,
-			`UPDATE stock_reservations SET status='consumed' WHERE id=$1 AND status='active'`, r.id); err != nil {
+		// Finalize the reservation only if it is still active. If the reserved
+		// stock was released concurrently this matches no row; the batch
+		// decrement above is then rolled back by the enclosing transaction.
+		res2, err := s.q.ExecContext(ctx,
+			`UPDATE stock_reservations SET status='consumed' WHERE id=$1 AND status='active'`, r.id)
+		if err != nil {
 			return err
+		}
+		if n, _ := res2.RowsAffected(); n == 0 {
+			return errs.Conflict(fmt.Sprintf("reservation %d is no longer active", r.id))
 		}
 		if err := s.appendLedger(ctx, r.flower, &r.batch, model.LedgerConsume, r.qty, "task", taskID, ""); err != nil {
 			return err
@@ -223,15 +242,32 @@ func (s *pgxStore) ReleaseReservations(ctx context.Context, orderID int64) error
 	}
 	now := time.Now()
 	for _, r := range items {
-		if _, err := s.q.ExecContext(ctx,
+		// Move the reserved stock back to available only while the batch still
+		// holds it. When the material was consumed concurrently the guarded
+		// update matches no row; skipping it (and its ledger entry) keeps the
+		// ledger consistent with the batch balances instead of recording a
+		// phantom release for stock that is already gone.
+		res, err := s.q.ExecContext(ctx,
 			`UPDATE purchase_batches SET available=available+$1, reserved=reserved-$1, updated_at=now()
-			 WHERE id=$2 AND reserved>=$1`, r.qty, r.batch); err != nil {
+			 WHERE id=$2 AND reserved>=$1`, r.qty, r.batch)
+		if err != nil {
 			return err
 		}
-		if _, err := s.q.ExecContext(ctx,
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		// Finalize the reservation only if it is still active. If it was
+		// consumed concurrently this matches no row; returning the error rolls
+		// the whole transaction (and the batch change above) back so the batch
+		// balances stay correct.
+		res2, err := s.q.ExecContext(ctx,
 			`UPDATE stock_reservations SET status='released', released_at=$2 WHERE id=$1 AND status='active'`,
-			r.id, now); err != nil {
+			r.id, now)
+		if err != nil {
 			return err
+		}
+		if n, _ := res2.RowsAffected(); n == 0 {
+			return errs.Conflict(fmt.Sprintf("reservation %d is no longer active", r.id))
 		}
 		if err := s.appendLedger(ctx, r.flower, &r.batch, model.LedgerRelease, r.qty, "order", orderID, ""); err != nil {
 			return err
