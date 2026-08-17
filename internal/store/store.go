@@ -45,6 +45,35 @@ type TaskFilter struct {
 	Status             string
 }
 
+// BatchFilter narrows the purchase-batch list. Expired accepts "", "yes" or
+// "no" to return all, only expired, or only non-expired batches.
+type BatchFilter struct {
+	Page, PageSize int
+	FlowerID       int64
+	Expired        string
+	Search         string
+}
+
+type ScrapFilter struct {
+	Page, PageSize    int
+	FlowerID, BatchID int64
+}
+
+type LedgerFilter struct {
+	Page, PageSize    int
+	FlowerID, BatchID int64
+	Type              string
+	RefType           string
+	RefID             int64
+}
+
+// FlowerRequirement is the material demand for one production task: produce
+// Quantity units of the recipe flower.
+type FlowerRequirement struct {
+	FlowerID int64
+	Quantity int
+}
+
 type Store interface {
 	Tx(ctx context.Context, fn func(Store) error) error
 	NextOrderNumber(ctx context.Context, now time.Time) (string, error)
@@ -97,6 +126,30 @@ type Store interface {
 	StatsUpcomingDelivery(ctx context.Context, limit int) ([]model.ProductionTask, error)
 	StatsOutstanding(ctx context.Context) (*model.OutstandingSummary, error)
 	StatsHotProducts(ctx context.Context, limit int) ([]model.ProductStat, error)
+
+	// ---------- flower-material inventory ----------
+
+	CreatePurchaseBatch(ctx context.Context, b *model.PurchaseBatch) error
+	GetPurchaseBatch(ctx context.Context, id int64) (*model.PurchaseBatch, error)
+	ListPurchaseBatches(ctx context.Context, f BatchFilter) ([]model.PurchaseBatch, int, error)
+
+	SetProductRecipe(ctx context.Context, productID int64, items []model.RecipeItem) error
+	GetProductRecipe(ctx context.Context, productID int64) ([]model.RecipeItem, error)
+
+	// ReserveFlowers allocates the requested material from non-expired batches
+	// (FEFO) for a production task, locking batch rows within the caller's tx.
+	ReserveFlowers(ctx context.Context, orderID, taskID int64, reqs []FlowerRequirement) error
+	ConsumeReservations(ctx context.Context, taskID int64) error
+	ReleaseReservations(ctx context.Context, orderID int64) error
+
+	GetFlowerStock(ctx context.Context, flowerID int64) (*model.FlowerStock, error)
+	ListFlowerStock(ctx context.Context, threshold int) ([]model.FlowerStock, error)
+	ListNearExpiryBatches(ctx context.Context, days int) ([]model.NearExpiryBatch, error)
+
+	CreateScrap(ctx context.Context, s *model.Scrap) error
+	ListScraps(ctx context.Context, f ScrapFilter) ([]model.Scrap, int, error)
+
+	ListLedger(ctx context.Context, f LedgerFilter) ([]model.StockLedger, int, error)
 }
 
 type pgxStore struct {

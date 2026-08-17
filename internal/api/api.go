@@ -69,6 +69,24 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("GET /api/stats/outstanding", a.statsOutstanding)
 	mux.HandleFunc("GET /api/stats/hot-products", a.statsHotProducts)
 
+	// flower-material inventory module (iteration 1)
+	mux.HandleFunc("POST /api/purchase-batches", a.createPurchaseBatch)
+	mux.HandleFunc("GET /api/purchase-batches", a.listPurchaseBatches)
+	mux.HandleFunc("GET /api/purchase-batches/{id}", a.getPurchaseBatch)
+
+	mux.HandleFunc("POST /api/products/{id}/recipe", a.setProductRecipe)
+	mux.HandleFunc("GET /api/products/{id}/recipe", a.getProductRecipe)
+
+	mux.HandleFunc("GET /api/stock/flowers", a.listFlowerStock)
+	mux.HandleFunc("GET /api/stock/flowers/{id}", a.getFlowerStock)
+	mux.HandleFunc("GET /api/stock/low", a.listLowStock)
+	mux.HandleFunc("GET /api/stock/near-expiry", a.listNearExpiry)
+	mux.HandleFunc("GET /api/stock/ledger", a.listLedger)
+	mux.HandleFunc("GET /api/products/{id}/makable", a.productMakable)
+
+	mux.HandleFunc("POST /api/scraps", a.createScrap)
+	mux.HandleFunc("GET /api/scraps", a.listScraps)
+
 	return a.middleware(mux)
 }
 

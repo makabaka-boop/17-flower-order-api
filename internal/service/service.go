@@ -238,6 +238,21 @@ func (svc *Service) ConfirmOrder(ctx context.Context, id int64, operator string)
 		if err := s.CreateTasks(ctx, tasks); err != nil {
 			return err
 		}
+		// Reserve flower materials per task (FEFO). Products without a recipe
+		// contribute no demand. Insufficient stock rolls the whole tx back.
+		for i := range tasks {
+			d := details[i]
+			recipe, rerr := s.GetProductRecipe(ctx, d.ProductID)
+			if rerr != nil {
+				return rerr
+			}
+			if len(recipe) == 0 {
+				continue
+			}
+			if rerr := s.ReserveFlowers(ctx, id, tasks[i].ID, RequirementsFor(recipe, d.Quantity)); rerr != nil {
+				return rerr
+			}
+		}
 		return s.CreateStatusRecord(ctx, record)
 	})
 	if err != nil {
@@ -264,6 +279,10 @@ func (svc *Service) CancelOrder(ctx context.Context, id int64, reason, operator 
 	err = svc.store.Tx(ctx, func(s store.Store) error {
 		if err := s.CancelOrder(ctx, id, reason, now); err != nil {
 			return err
+		}
+		// Release flower material still reserved for unfinished tasks.
+		if rerr := s.ReleaseReservations(ctx, id); rerr != nil {
+			return rerr
 		}
 		return s.CreateStatusRecord(ctx, record)
 	})
@@ -349,6 +368,10 @@ func (svc *Service) AdvanceTask(ctx context.Context, taskID int64, toStatus, ope
 			return err
 		}
 		if toStatus == model.TaskCompleted {
+			// Consume the material reserved for this task before completing.
+			if cerr := s.ConsumeReservations(ctx, taskID); cerr != nil {
+				return cerr
+			}
 			return svc.maybeCompleteOrder(ctx, s, t.OrderID, operator, now)
 		}
 		return nil

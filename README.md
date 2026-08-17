@@ -12,6 +12,35 @@ go test ./...
 
 主要接口包括 `/api/customers`、`/api/flowers`、`/api/products`、`/api/florists`、`/api/orders`、`/api/tasks`、`/api/status-records` 与 `/api/stats/*`。
 
+### 花材库存模块
+
+在商品与制作任务之外新增花材库存：以现有 `flowers` 作为花材，建立采购批次、商品配方、库存预留、库存流水与报损记录。商品配方记录每件商品所需花材数量；确认订单生成制作任务时按订单明细预留花材（先到期先出 FEFO），任务完成时扣减预留库存，订单取消时释放尚未消耗的预留量；库存不足时不得确认订单。采购批次校验数量、成本和到期日期，过期批次只能报损；预留、消耗、释放与流水均在事务内完成。
+
+```bash
+# 花材入库（批次）
+curl -X POST http://localhost:8122/api/purchase-batches -H 'Content-Type: application/json' \
+  -d '{"flower_id":1,"quantity":100,"unit_cost":200,"expiry_date":"2026-09-01","note":"晨采"}'
+curl 'http://localhost:8122/api/purchase-batches?flower_id=1&expired=no'
+
+# 商品配方（每件商品所需花材数量）
+curl -X POST http://localhost:8122/api/products/1/recipe -H 'Content-Type: application/json' \
+  -d '{"items":[{"flower_id":1,"quantity":2},{"flower_id":2,"quantity":5}]}'
+curl http://localhost:8122/api/products/1/recipe
+
+# 库存查询、低库存、临期、商品可制作数量、流水分页
+curl http://localhost:8122/api/stock/flowers
+curl http://localhost:8122/api/stock/flowers/1
+curl 'http://localhost:8122/api/stock/low?threshold=10'
+curl 'http://localhost:8122/api/stock/near-expiry?days=3'
+curl http://localhost:8122/api/products/1/makable
+curl 'http://localhost:8122/api/stock/ledger?flower_id=1&page=1&page_size=20'
+
+# 报损（过期批次只能报损）
+curl -X POST http://localhost:8122/api/scraps -H 'Content-Type: application/json' \
+  -d '{"batch_id":1,"quantity":5,"reason":"损耗","operator":"店员"}'
+curl 'http://localhost:8122/api/scraps?page=1&page_size=20'
+```
+
 ```bash
 curl http://localhost:8122/healthz
 curl -X POST http://localhost:8122/api/customers -H 'Content-Type: application/json' -d '{"name":"张三","phone":"13800000000"}'
