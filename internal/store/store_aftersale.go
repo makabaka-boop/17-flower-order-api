@@ -238,6 +238,45 @@ func (s *pgxStore) CreateAftersaleRecord(ctx context.Context, r *model.Aftersale
 		r.AftersaleID, r.Action, r.FromStatus, r.ToStatus, r.Amount, r.Plan, r.Reason, r.Note, r.Operator, r.CreatedAt).Scan(&r.ID))
 }
 
+// CreateAftersaleRemake serializes remake requests on the aftersale row so
+// checking the processing record and creating tasks form one atomic operation.
+func (s *pgxStore) CreateAftersaleRemake(ctx context.Context, aftersaleID int64, tasks []model.ProductionTask, record *model.AftersaleRecord) error {
+	return s.Tx(ctx, func(st Store) error {
+		tx := st.(*pgxStore)
+		var status, plan string
+		err := tx.q.QueryRowContext(ctx,
+			"SELECT status, plan FROM aftersales WHERE id=$1 FOR UPDATE", aftersaleID).
+			Scan(&status, &plan)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errs.NotFound("aftersale not found")
+		}
+		if err != nil {
+			return err
+		}
+		if status != model.AftersaleProcessing {
+			return errs.FailedPrecondition("only a processing aftersale can be remade")
+		}
+		if plan != model.AftersalePlanRemake {
+			return errs.FailedPrecondition("aftersale plan does not allow remake")
+		}
+
+		var exists bool
+		if err := tx.q.QueryRowContext(ctx,
+			"SELECT EXISTS(SELECT 1 FROM aftersale_records WHERE aftersale_id=$1 AND action='remake')", aftersaleID).
+			Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return errs.Conflict("remake tasks have already been created for this aftersale")
+		}
+		if err := tx.CreateTasks(ctx, tasks); err != nil {
+			return err
+		}
+		record.AftersaleID = aftersaleID
+		return tx.CreateAftersaleRecord(ctx, record)
+	})
+}
+
 func (s *pgxStore) aftersaleConflict(ctx context.Context, id int64, msg string) error {
 	var aid int64
 	err := s.q.QueryRowContext(ctx, "SELECT id FROM aftersales WHERE id=$1", id).Scan(&aid)

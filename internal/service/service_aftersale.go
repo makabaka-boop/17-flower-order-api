@@ -88,6 +88,7 @@ func (svc *Service) ApplyAftersale(ctx context.Context, in ApplyAftersaleInput) 
 
 func buildAftersaleDetails(in []AftersaleDetailInput, detailMap map[int64]*model.OrderDetail) ([]model.AftersaleDetail, error) {
 	out := make([]model.AftersaleDetail, 0, len(in))
+	indexes := make(map[int64]int, len(in))
 	for _, di := range in {
 		if err := ValidateQuantity(di.Quantity); err != nil {
 			return nil, err
@@ -96,9 +97,17 @@ func buildAftersaleDetails(in []AftersaleDetailInput, detailMap map[int64]*model
 		if !ok {
 			return nil, errs.InvalidArgument(fmt.Sprintf("order detail %d does not belong to this order", di.OrderDetailID))
 		}
+		if index, exists := indexes[di.OrderDetailID]; exists {
+			if di.Quantity > od.Quantity-out[index].Quantity {
+				return nil, errs.InvalidArgument(fmt.Sprintf("combined affected quantity exceeds order detail quantity %d", od.Quantity))
+			}
+			out[index].Quantity += di.Quantity
+			continue
+		}
 		if di.Quantity > od.Quantity {
 			return nil, errs.InvalidArgument(fmt.Sprintf("affected quantity %d exceeds order detail quantity %d", di.Quantity, od.Quantity))
 		}
+		indexes[di.OrderDetailID] = len(out)
 		out = append(out, model.AftersaleDetail{
 			OrderDetailID: od.ID, ProductID: od.ProductID, ProductName: od.ProductName,
 			FlowerName: od.FlowerName, UnitPrice: od.UnitPrice, Quantity: di.Quantity,
@@ -259,15 +268,6 @@ func (svc *Service) RemakeAftersale(ctx context.Context, id int64, operator stri
 	if a.Plan != model.AftersalePlanRemake {
 		return nil, errs.FailedPrecondition("aftersale plan does not allow remake")
 	}
-	records, err := svc.store.GetAftersaleRecords(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range records {
-		if r.Action == model.AftersaleActionRemake {
-			return nil, errs.Conflict("remake tasks have already been created for this aftersale")
-		}
-	}
 	details, err := svc.store.GetAftersaleDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -286,12 +286,7 @@ func (svc *Service) RemakeAftersale(ctx context.Context, id int64, operator stri
 		Action: model.AftersaleActionRemake, Plan: model.AftersalePlanRemake,
 		Operator: operator, Note: fmt.Sprintf("created %d remake task(s)", len(tasks)), CreatedAt: now,
 	}
-	err = svc.store.Tx(ctx, func(s store.Store) error {
-		if err := s.CreateTasks(ctx, tasks); err != nil {
-			return err
-		}
-		return s.CreateAftersaleRecord(ctx, record)
-	})
+	err = svc.store.CreateAftersaleRemake(ctx, id, tasks, record)
 	if err != nil {
 		return nil, err
 	}

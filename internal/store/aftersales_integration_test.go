@@ -138,13 +138,49 @@ func TestAftersalesIntegration(t *testing.T) {
 	}
 	// Original order detail must remain unchanged after creating remake tasks.
 	before, _ := s.GetOrderDetails(ctx, o2.ID)
-	tasks := []model.ProductionTask{{OrderID: o2.ID, DetailID: od2[0].ID, ProductName: od2[0].ProductName, Quantity: 1, Status: model.TaskPendingMaking}}
-	if err := s.CreateTasks(ctx, tasks); err != nil {
-		t.Fatalf("CreateTasks remake: %v", err)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			tasks := []model.ProductionTask{{OrderID: o2.ID, DetailID: od2[0].ID, ProductName: od2[0].ProductName, Quantity: 1, Status: model.TaskPendingMaking}}
+			record := &model.AftersaleRecord{Action: model.AftersaleActionRemake, Plan: model.AftersalePlanRemake, Operator: "tester", CreatedAt: time.Now()}
+			results <- s.CreateAftersaleRemake(ctx, a3.ID, tasks, record)
+		}()
+	}
+	close(start)
+	succeeded := 0
+	for i := 0; i < 2; i++ {
+		if err := <-results; err == nil {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("concurrent remakes succeeded %d times, want exactly 1", succeeded)
+	}
+	remakeTasks, err := s.GetOrderTasks(ctx, o2.ID)
+	if err != nil {
+		t.Fatalf("GetOrderTasks remake: %v", err)
+	}
+	if len(remakeTasks) != 1 {
+		t.Fatalf("remake created %d tasks, want 1", len(remakeTasks))
+	}
+	remakeRecords, err := s.GetAftersaleRecords(ctx, a3.ID)
+	if err != nil {
+		t.Fatalf("GetAftersaleRecords remake: %v", err)
+	}
+	remakeCount := 0
+	for _, record := range remakeRecords {
+		if record.Action == model.AftersaleActionRemake {
+			remakeCount++
+		}
+	}
+	if remakeCount != 1 {
+		t.Fatalf("remake created %d records, want 1", remakeCount)
 	}
 	after, _ := s.GetOrderDetails(ctx, o2.ID)
 	if len(before) != len(after) || before[0].Quantity != after[0].Quantity || before[0].ID != after[0].ID {
 		t.Fatalf("remake modified original order details: before=%+v after=%+v", before, after)
 	}
-	t.Logf("remake created task id=%d, original detail unchanged (id=%d qty=%d)", tasks[0].ID, after[0].ID, after[0].Quantity)
+	t.Logf("concurrent remake created one task, original detail unchanged (id=%d qty=%d)", after[0].ID, after[0].Quantity)
 }

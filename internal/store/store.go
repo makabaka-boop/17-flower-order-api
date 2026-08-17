@@ -123,6 +123,7 @@ type Store interface {
 	AddAftersaleRefund(ctx context.Context, aftersaleID, orderID int64, amount int64, reason string, now time.Time) error
 	SumOrderRefunds(ctx context.Context, orderID int64) (int64, error)
 	CreateAftersaleRecord(ctx context.Context, r *model.AftersaleRecord) error
+	CreateAftersaleRemake(ctx context.Context, aftersaleID int64, tasks []model.ProductionTask, record *model.AftersaleRecord) error
 	StatsAftersaleRate(ctx context.Context) (*model.AftersaleRateStat, error)
 	StatsRefundAmount(ctx context.Context) (*model.RefundStat, error)
 	StatsProblemProducts(ctx context.Context, limit int) ([]model.ProblemProductStat, error)
