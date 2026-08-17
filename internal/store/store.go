@@ -136,7 +136,7 @@ type Store interface {
 	GetActiveDeliveryByOrder(ctx context.Context, orderID int64) (*model.DeliveryOrder, error)
 	GetLatestDeliveryByOrder(ctx context.Context, orderID int64) (*model.DeliveryOrder, error)
 	ListDeliveries(ctx context.Context, f DeliveryFilter) ([]model.DeliveryOrder, int, error)
-	UpdateDeliveryCourier(ctx context.Context, id, courierID int64, courierName string, now time.Time) error
+	UpdateDeliveryCourier(ctx context.Context, id, courierID int64, courierName string, zoneID *int64, zoneName string, estimatedAt *time.Time, note string, now time.Time) error
 	DepartDelivery(ctx context.Context, id int64, now time.Time) error
 	DeliverDelivery(ctx context.Context, id int64, recipient, voucherURL string, signedAt, now time.Time) error
 	FailDelivery(ctx context.Context, id int64, reason string, now time.Time) error

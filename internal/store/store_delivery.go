@@ -247,34 +247,7 @@ func (s *pgxStore) GetLatestDeliveryByOrder(ctx context.Context, orderID int64) 
 }
 
 func (s *pgxStore) ListDeliveries(ctx context.Context, f DeliveryFilter) ([]model.DeliveryOrder, int, error) {
-	var conds []string
-	var args []any
-	add := func(cond string, val any) {
-		args = append(args, val)
-		conds = append(conds, fmt.Sprintf(cond, len(args)))
-	}
-	if f.OrderID != 0 {
-		add("d.order_id=$%d", f.OrderID)
-	}
-	if f.Courier != 0 {
-		add("d.courier_id=$%d", f.Courier)
-	}
-	if f.Status != "" {
-		add("d.status=$%d", f.Status)
-	}
-	if f.ZoneID != 0 {
-		add("d.zone_id=$%d", f.ZoneID)
-	}
-	if f.Today {
-		add("o.delivery_at::date = $%d", "current_date")
-	}
-	if f.Overdue {
-		add("d.status IN ('assigned','departed') AND (d.estimated_at IS NOT NULL AND d.estimated_at < $%d)", "now()")
-	}
-	where := ""
-	if len(conds) > 0 {
-		where = " WHERE " + strings.Join(conds, " AND ")
-	}
+	where, args := deliveryWhere(f)
 	var total int
 	if err := s.q.QueryRowContext(ctx, "SELECT count(*) FROM delivery_orders d JOIN orders o ON o.id=d.order_id"+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -296,12 +269,46 @@ func (s *pgxStore) ListDeliveries(ctx context.Context, f DeliveryFilter) ([]mode
 	})
 }
 
+func deliveryWhere(f DeliveryFilter) (string, []any) {
+	var conds []string
+	var args []any
+	add := func(cond string, val any) {
+		args = append(args, val)
+		conds = append(conds, fmt.Sprintf(cond, len(args)))
+	}
+	if f.OrderID != 0 {
+		add("d.order_id=$%d", f.OrderID)
+	}
+	if f.Courier != 0 {
+		add("d.courier_id=$%d", f.Courier)
+	}
+	if f.Status != "" {
+		add("d.status=$%d", f.Status)
+	}
+	if f.ZoneID != 0 {
+		add("d.zone_id=$%d", f.ZoneID)
+	}
+	if f.Today {
+		conds = append(conds, "o.delivery_at::date = current_date")
+	}
+	if f.Overdue {
+		conds = append(conds, "d.status IN ('assigned','departed') AND d.estimated_at IS NOT NULL AND d.estimated_at < now()")
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	return where, args
+}
+
 // UpdateDeliveryCourier swaps the courier on an assigned (not-yet-departed)
 // delivery order. Guarded by status='assigned' for race safety.
-func (s *pgxStore) UpdateDeliveryCourier(ctx context.Context, id, courierID int64, courierName string, now time.Time) error {
+func (s *pgxStore) UpdateDeliveryCourier(ctx context.Context, id, courierID int64, courierName string, zoneID *int64, zoneName string, estimatedAt *time.Time, note string, now time.Time) error {
 	res, err := s.q.ExecContext(ctx,
-		`UPDATE delivery_orders SET courier_id=$1, courier_name=$2, updated_at=$3
-		 WHERE id=$4 AND status='assigned'`, courierID, courierName, now, id)
+		`UPDATE delivery_orders SET courier_id=$1, courier_name=$2, zone_id=$3, zone_name=$4,
+		 estimated_at=$5, note=$6, updated_at=$7
+		 WHERE id=$8 AND status='assigned'`,
+		courierID, courierName, nullInt(zoneID), zoneName, nullTime(estimatedAt), note, now, id)
 	if err != nil {
 		return err
 	}
