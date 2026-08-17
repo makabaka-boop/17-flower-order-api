@@ -45,6 +45,13 @@ type TaskFilter struct {
 	Status             string
 }
 
+type ReviewFilter struct {
+	Page, PageSize                 int
+	OrderID, CustomerID, ProductID int64
+	Status                         string
+	MinScore, MaxScore             int
+}
+
 type Store interface {
 	Tx(ctx context.Context, fn func(Store) error) error
 	NextOrderNumber(ctx context.Context, now time.Time) (string, error)
@@ -97,6 +104,17 @@ type Store interface {
 	StatsUpcomingDelivery(ctx context.Context, limit int) ([]model.ProductionTask, error)
 	StatsOutstanding(ctx context.Context) (*model.OutstandingSummary, error)
 	StatsHotProducts(ctx context.Context, limit int) ([]model.ProductStat, error)
+
+	CreateReview(ctx context.Context, review *model.Review, details []model.ReviewDetail, operator string) error
+	GetReview(ctx context.Context, id int64) (*model.ReviewBundle, error)
+	UpdateReview(ctx context.Context, review *model.Review, details []model.ReviewDetail, operator string) error
+	ListReviews(ctx context.Context, f ReviewFilter) ([]model.Review, int, error)
+	TransitionReview(ctx context.Context, id int64, version int, fromStatus, toStatus, reason, operator string, now time.Time) error
+	CreateReviewReply(ctx context.Context, reply *model.ReviewReply) error
+	StatsProductRatings(ctx context.Context, productID int64, limit int) ([]model.ProductRatingStat, error)
+	StatsRatingDistribution(ctx context.Context, productID int64) ([]model.RatingDistribution, error)
+	StatsReviewTags(ctx context.Context, limit int) ([]model.ReviewTagStat, error)
+	StatsPendingFeedback(ctx context.Context) (*model.PendingFeedbackStat, error)
 }
 
 type pgxStore struct {

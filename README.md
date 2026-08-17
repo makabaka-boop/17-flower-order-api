@@ -12,6 +12,21 @@ go test ./...
 
 主要接口包括 `/api/customers`、`/api/flowers`、`/api/products`、`/api/florists`、`/api/orders`、`/api/tasks`、`/api/status-records` 与 `/api/stats/*`。
 
+### 客户评价与问题反馈
+
+已完成订单可提交一份主评价，并对订单中的不同明细分别评分、上传图片和添加问题标签。评价按 `pending`、`approved`、`hidden`、`rejected` 状态流转，只有已通过评价允许商家回复，隐藏评价不参与商品评分统计。
+
+```bash
+curl -X POST http://localhost:8122/api/reviews -H 'Content-Type: application/json' -d '{"order_id":1,"overall_score":4,"content":"整体满意","images":["https://example.test/order.jpg"],"details":[{"order_detail_id":1,"score":4,"content":"包装完好","tags":["配送稍慢"]}],"operator":"客户"}'
+curl -X POST http://localhost:8122/api/reviews/1/audit -H 'Content-Type: application/json' -d '{"version":1,"status":"approved","operator":"店员"}'
+curl -X POST http://localhost:8122/api/reviews/1/reply -H 'Content-Type: application/json' -d '{"content":"感谢反馈","operator":"店长"}'
+curl 'http://localhost:8122/api/reviews?status=approved&product_id=1&page=1&page_size=20'
+curl 'http://localhost:8122/api/stats/product-ratings?product_id=1'
+curl 'http://localhost:8122/api/stats/rating-distribution?product_id=1'
+curl http://localhost:8122/api/stats/review-tags
+curl http://localhost:8122/api/stats/pending-feedback
+```
+
 ```bash
 curl http://localhost:8122/healthz
 curl -X POST http://localhost:8122/api/customers -H 'Content-Type: application/json' -d '{"name":"张三","phone":"13800000000"}'

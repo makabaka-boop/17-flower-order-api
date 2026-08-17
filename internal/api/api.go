@@ -68,6 +68,18 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("GET /api/stats/upcoming-delivery", a.statsUpcomingDelivery)
 	mux.HandleFunc("GET /api/stats/outstanding", a.statsOutstanding)
 	mux.HandleFunc("GET /api/stats/hot-products", a.statsHotProducts)
+	mux.HandleFunc("GET /api/stats/product-ratings", a.statsProductRatings)
+	mux.HandleFunc("GET /api/stats/rating-distribution", a.statsRatingDistribution)
+	mux.HandleFunc("GET /api/stats/review-tags", a.statsReviewTags)
+	mux.HandleFunc("GET /api/stats/pending-feedback", a.statsPendingFeedback)
+
+	mux.HandleFunc("POST /api/reviews", a.submitReview)
+	mux.HandleFunc("GET /api/reviews", a.listReviews)
+	mux.HandleFunc("GET /api/reviews/{id}", a.getReview)
+	mux.HandleFunc("PUT /api/reviews/{id}", a.updateReview)
+	mux.HandleFunc("POST /api/reviews/{id}/audit", a.auditReview)
+	mux.HandleFunc("POST /api/reviews/{id}/reply", a.replyReview)
+	mux.HandleFunc("POST /api/reviews/{id}/hide", a.hideReview)
 
 	return a.middleware(mux)
 }
