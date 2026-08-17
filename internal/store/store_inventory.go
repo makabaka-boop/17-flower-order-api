@@ -135,6 +135,7 @@ func (s *pgxStore) GetProductRecipe(ctx context.Context, productID int64) ([]mod
 type reservationRow struct {
 	id, batch, flower int64
 	qty               int
+	expired           bool
 }
 
 func (s *pgxStore) ReserveFlowers(ctx context.Context, orderID, taskID int64, reqs []FlowerRequirement) error {
@@ -196,18 +197,27 @@ func (s *pgxStore) ConsumeReservations(ctx context.Context, taskID int64) error 
 		return err
 	}
 	for _, r := range items {
+		if r.expired {
+			return errs.FailedPrecondition(fmt.Sprintf("batch %d is expired and can only be scrapped", r.batch))
+		}
+	}
+	for _, r := range items {
 		res, err := s.q.ExecContext(ctx,
 			`UPDATE purchase_batches SET reserved=reserved-$1, updated_at=now()
-			 WHERE id=$2 AND reserved>=$1`, r.qty, r.batch)
+			 WHERE id=$2 AND reserved>=$1 AND expiry_date>=current_date`, r.qty, r.batch)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			return errs.Conflict(fmt.Sprintf("batch %d has no reserved stock to consume", r.batch))
+			return errs.Conflict(fmt.Sprintf("batch %d stock changed or expired before consumption", r.batch))
 		}
-		if _, err := s.q.ExecContext(ctx,
-			`UPDATE stock_reservations SET status='consumed' WHERE id=$1 AND status='active'`, r.id); err != nil {
+		res, err = s.q.ExecContext(ctx,
+			`UPDATE stock_reservations SET status='consumed' WHERE id=$1 AND status='active'`, r.id)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errs.Conflict(fmt.Sprintf("reservation %d is no longer active", r.id))
 		}
 		if err := s.appendLedger(ctx, r.flower, &r.batch, model.LedgerConsume, r.qty, "task", taskID, ""); err != nil {
 			return err
@@ -223,15 +233,23 @@ func (s *pgxStore) ReleaseReservations(ctx context.Context, orderID int64) error
 	}
 	now := time.Now()
 	for _, r := range items {
-		if _, err := s.q.ExecContext(ctx,
+		res, err := s.q.ExecContext(ctx,
 			`UPDATE purchase_batches SET available=available+$1, reserved=reserved-$1, updated_at=now()
-			 WHERE id=$2 AND reserved>=$1`, r.qty, r.batch); err != nil {
+			 WHERE id=$2 AND reserved>=$1`, r.qty, r.batch)
+		if err != nil {
 			return err
 		}
-		if _, err := s.q.ExecContext(ctx,
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errs.Conflict(fmt.Sprintf("batch %d has no reserved stock to release", r.batch))
+		}
+		res, err = s.q.ExecContext(ctx,
 			`UPDATE stock_reservations SET status='released', released_at=$2 WHERE id=$1 AND status='active'`,
-			r.id, now); err != nil {
+			r.id, now)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errs.Conflict(fmt.Sprintf("reservation %d is no longer active", r.id))
 		}
 		if err := s.appendLedger(ctx, r.flower, &r.batch, model.LedgerRelease, r.qty, "order", orderID, ""); err != nil {
 			return err
@@ -242,8 +260,9 @@ func (s *pgxStore) ReleaseReservations(ctx context.Context, orderID int64) error
 
 func (s *pgxStore) activeReservations(ctx context.Context, col string, id int64) ([]reservationRow, error) {
 	rows, err := s.q.QueryContext(ctx,
-		fmt.Sprintf(`SELECT id, batch_id, flower_id, quantity FROM stock_reservations
-		 WHERE %s=$1 AND status='active' ORDER BY id`, col), id)
+		fmt.Sprintf(`SELECT r.id, r.batch_id, r.flower_id, r.quantity, b.expiry_date<current_date
+		 FROM stock_reservations r JOIN purchase_batches b ON b.id=r.batch_id
+		 WHERE r.%s=$1 AND r.status='active' ORDER BY r.id FOR UPDATE OF r`, col), id)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +270,7 @@ func (s *pgxStore) activeReservations(ctx context.Context, col string, id int64)
 	var items []reservationRow
 	for rows.Next() {
 		var r reservationRow
-		if err := rows.Scan(&r.id, &r.batch, &r.flower, &r.qty); err != nil {
+		if err := rows.Scan(&r.id, &r.batch, &r.flower, &r.qty, &r.expired); err != nil {
 			return nil, err
 		}
 		items = append(items, r)
