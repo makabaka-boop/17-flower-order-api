@@ -265,11 +265,15 @@ func (s *pgxStore) ListDeliveries(ctx context.Context, f DeliveryFilter) ([]mode
 	if f.ZoneID != 0 {
 		add("d.zone_id=$%d", f.ZoneID)
 	}
+	// current_date / now() are SQL functions, not bind values, so they are
+	// inlined into the predicate. Passing them as parameters made PostgreSQL
+	// try to coerce the text literal "current_date"/"now()" to a date /
+	// timestamptz, failing with "invalid input syntax for type date".
 	if f.Today {
-		add("o.delivery_at::date = $%d", "current_date")
+		conds = append(conds, "o.delivery_at::date = current_date")
 	}
 	if f.Overdue {
-		add("d.status IN ('assigned','departed') AND (d.estimated_at IS NOT NULL AND d.estimated_at < $%d)", "now()")
+		conds = append(conds, "d.status IN ('assigned','departed') AND d.estimated_at IS NOT NULL AND d.estimated_at < now()")
 	}
 	where := ""
 	if len(conds) > 0 {
@@ -296,17 +300,23 @@ func (s *pgxStore) ListDeliveries(ctx context.Context, f DeliveryFilter) ([]mode
 	})
 }
 
-// UpdateDeliveryCourier swaps the courier on an assigned (not-yet-departed)
-// delivery order. Guarded by status='assigned' for race safety.
-func (s *pgxStore) UpdateDeliveryCourier(ctx context.Context, id, courierID int64, courierName string, now time.Time) error {
+// UpdateDeliveryCourier reassigns an assigned (not-yet-departed) delivery
+// order in place. Because the courier change may also move the order into a
+// different service zone and carry a fresh estimate / note, the full snapshot
+// is refreshed: courier, zone, address, estimated_at and note. Guarded by
+// status='assigned' for race safety.
+func (s *pgxStore) UpdateDeliveryCourier(ctx context.Context, d *model.DeliveryOrder, now time.Time) error {
 	res, err := s.q.ExecContext(ctx,
-		`UPDATE delivery_orders SET courier_id=$1, courier_name=$2, updated_at=$3
-		 WHERE id=$4 AND status='assigned'`, courierID, courierName, now, id)
+		`UPDATE delivery_orders SET courier_id=$1, courier_name=$2, zone_id=$3, zone_name=$4,
+		     address=$5, estimated_at=$6, note=$7, updated_at=$8
+		 WHERE id=$9 AND status='assigned'`,
+		d.CourierID, d.CourierName, nullInt(d.ZoneID), d.ZoneName, d.Address,
+		nullTime(d.EstimatedAt), d.Note, now, d.ID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return s.deliveryConflict(ctx, id, "only assigned deliveries can be reassigned in place")
+		return s.deliveryConflict(ctx, d.ID, "only assigned deliveries can be reassigned in place")
 	}
 	return nil
 }

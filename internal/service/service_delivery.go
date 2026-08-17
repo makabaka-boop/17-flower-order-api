@@ -252,9 +252,23 @@ func (svc *Service) ReassignDelivery(ctx context.Context, deliveryID int64, in R
 	}
 
 	if d.Status == model.DeliveryAssigned {
-		// Swap courier in place; the row stays the single active ticket.
+		// Refresh the courier plus the reassign-able snapshot (zone, address,
+		// estimated_at, note) in place; the row stays the single active ticket.
+		upd := *d
+		upd.CourierID = courier.ID
+		upd.CourierName = courier.Name
+		upd.Address = address
+		upd.EstimatedAt = estimatedAt
+		upd.Note = in.Note
+		if zone != nil {
+			upd.ZoneID = &zone.ID
+			upd.ZoneName = zone.Name
+		} else {
+			upd.ZoneID = nil
+			upd.ZoneName = ""
+		}
 		err = svc.store.Tx(ctx, func(s store.Store) error {
-			if err := s.UpdateDeliveryCourier(ctx, deliveryID, courier.ID, courier.Name, now); err != nil {
+			if err := s.UpdateDeliveryCourier(ctx, &upd, now); err != nil {
 				return err
 			}
 			track := &model.DeliveryTrack{
