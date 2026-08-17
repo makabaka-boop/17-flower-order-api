@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.DS_Store
+bin/
+*.out
+*.test
+coverage.out
+flower-order-api
+README.md
+BENZHI_README.md
+build_benzhi_docker.sh
