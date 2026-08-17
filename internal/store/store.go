@@ -45,6 +45,18 @@ type TaskFilter struct {
 	Status             string
 }
 
+type PromotionFilter struct {
+	Page, PageSize int
+	Enabled        string
+	Type           string
+}
+
+type CouponFilter struct {
+	Page, PageSize         int
+	CustomerID, TemplateID int64
+	Status                 string
+}
+
 type Store interface {
 	Tx(ctx context.Context, fn func(Store) error) error
 	NextOrderNumber(ctx context.Context, now time.Time) (string, error)
@@ -97,6 +109,31 @@ type Store interface {
 	StatsUpcomingDelivery(ctx context.Context, limit int) ([]model.ProductionTask, error)
 	StatsOutstanding(ctx context.Context) (*model.OutstandingSummary, error)
 	StatsHotProducts(ctx context.Context, limit int) ([]model.ProductStat, error)
+
+	CreatePromotion(ctx context.Context, p *model.Promotion) error
+	GetPromotion(ctx context.Context, id int64) (*model.Promotion, error)
+	UpdatePromotion(ctx context.Context, p *model.Promotion) error
+	ArchivePromotion(ctx context.Context, id int64, version int, now time.Time) error
+	ListPromotions(ctx context.Context, f PromotionFilter) ([]model.Promotion, int, error)
+	SetPromotionProducts(ctx context.Context, promotionID int64, productIDs []int64) error
+	PromotionHasConflict(ctx context.Context, excludeID int64, productIDs []int64, startsAt, endsAt time.Time) (bool, error)
+
+	CreateCouponTemplate(ctx context.Context, t *model.CouponTemplate) error
+	GetCouponTemplate(ctx context.Context, id int64) (*model.CouponTemplate, error)
+	UpdateCouponTemplate(ctx context.Context, t *model.CouponTemplate) error
+	ArchiveCouponTemplate(ctx context.Context, id int64, version int, now time.Time) error
+	ListCouponTemplates(ctx context.Context, f PromotionFilter) ([]model.CouponTemplate, int, error)
+	IssueCoupon(ctx context.Context, templateID, customerID int64, code, action string, now time.Time) (*model.UserCoupon, error)
+	GetCoupon(ctx context.Context, id int64, lock bool) (*model.UserCoupon, *model.CouponTemplate, *model.Promotion, error)
+	ListCoupons(ctx context.Context, f CouponFilter) ([]model.UserCoupon, int, error)
+	RevokeCoupon(ctx context.Context, id int64, now time.Time) error
+	ApplyCoupon(ctx context.Context, orderID, couponID, customerID int64, details []model.OrderDetail, now time.Time) (int64, error)
+	ReleaseOrderCoupon(ctx context.Context, orderID int64, now time.Time) error
+	FinalizeOrderCoupon(ctx context.Context, orderID int64, now time.Time) error
+	GetOrderDiscount(ctx context.Context, orderID int64) (*model.OrderDiscount, error)
+	ListCouponUsage(ctx context.Context, f CouponFilter) ([]model.CouponUsage, int, error)
+	StatsPromotions(ctx context.Context, limit int) ([]model.PromotionStat, error)
+	StatsPromotionProducts(ctx context.Context, limit int) ([]model.PromotionProductStat, error)
 }
 
 type pgxStore struct {

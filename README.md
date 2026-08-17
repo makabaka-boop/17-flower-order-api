@@ -12,6 +12,19 @@ go test ./...
 
 主要接口包括 `/api/customers`、`/api/flowers`、`/api/products`、`/api/florists`、`/api/orders`、`/api/tasks`、`/api/status-records` 与 `/api/stats/*`。
 
+### 促销与优惠券
+
+促销支持 `full_reduction`、`discount` 和 `fixed` 三种规则，折扣值按万分比表示（例如八折为 `8000`）。活动、券模板、用户券、订单优惠快照和使用记录均持久化保存；下单可传 `coupon_id`，取消或支付失败会释放已锁定的券。
+
+```bash
+curl -X POST http://localhost:8122/api/promotions -H 'Content-Type: application/json' -d '{"name":"七夕满减","type":"full_reduction","threshold_amount":10000,"discount_value":2000,"starts_at":"2026-08-18T00:00:00+08:00","ends_at":"2026-08-25T00:00:00+08:00","total_limit":500,"per_user_limit":1,"enabled":true,"product_ids":[1,2]}'
+curl -X POST http://localhost:8122/api/coupon-templates/1/claim -H 'Content-Type: application/json' -d '{"customer_id":1}'
+curl 'http://localhost:8122/api/coupons?customer_id=1&status=available&page=1&page_size=20'
+curl 'http://localhost:8122/api/coupon-usage?page=1&page_size=20'
+curl http://localhost:8122/api/stats/promotions
+curl http://localhost:8122/api/stats/promotion-products
+```
+
 ```bash
 curl http://localhost:8122/healthz
 curl -X POST http://localhost:8122/api/customers -H 'Content-Type: application/json' -d '{"name":"张三","phone":"13800000000"}'

@@ -27,6 +27,7 @@ type CreateOrderInput struct {
 	DeliveryAt time.Time          `json:"delivery_at"`
 	Note       string             `json:"note"`
 	Operator   string             `json:"operator"`
+	CouponID   *int64             `json:"coupon_id"`
 	Details    []OrderDetailInput `json:"details"`
 }
 
@@ -87,10 +88,19 @@ func (svc *Service) CreateOrder(ctx context.Context, in CreateOrderInput) (*mode
 	order := &model.Order{
 		Number: number, CustomerID: in.CustomerID, FloristID: in.FloristID, DeliveryAt: in.DeliveryAt,
 		ProcessStatus: model.OrderPending, PaymentStatus: model.PayUnpaid,
-		TotalAmount: ComputeTotal(details), Note: in.Note,
+		TotalAmount: ComputeTotal(details), GrossAmount: ComputeTotal(details), Note: in.Note,
 	}
 	record := &model.StatusRecord{Action: model.ActionCreate, ToStatus: model.OrderPending, Operator: in.Operator, Note: "order created", CreatedAt: now}
-	if err := svc.store.CreateOrder(ctx, order, details, record); err != nil {
+	if err := svc.store.Tx(ctx, func(s store.Store) error {
+		if err := s.CreateOrder(ctx, order, details, record); err != nil {
+			return err
+		}
+		if in.CouponID != nil {
+			_, err := s.ApplyCoupon(ctx, order.ID, *in.CouponID, in.CustomerID, details, now)
+			return err
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	svc.log.Info("order created", "id", order.ID, "number", order.Number, "total", order.TotalAmount)
@@ -146,7 +156,13 @@ func (svc *Service) GetOrder(ctx context.Context, id int64) (*model.OrderBundle,
 	if err != nil {
 		return nil, err
 	}
-	return &model.OrderBundle{Order: *o, Details: details, Tasks: tasks, Records: records}, nil
+	discount, derr := svc.store.GetOrderDiscount(ctx, id)
+	if derr != nil {
+		if e := errs.As(derr); e == nil || e.Code != errs.CodeNotFound {
+			return nil, derr
+		}
+	}
+	return &model.OrderBundle{Order: *o, Details: details, Tasks: tasks, Records: records, Discount: discount}, nil
 }
 
 func (svc *Service) ListOrders(ctx context.Context, f store.OrderFilter) ([]model.Order, int, error) {
@@ -265,12 +281,38 @@ func (svc *Service) CancelOrder(ctx context.Context, id int64, reason, operator 
 		if err := s.CancelOrder(ctx, id, reason, now); err != nil {
 			return err
 		}
+		if err := s.ReleaseOrderCoupon(ctx, id, now); err != nil {
+			return err
+		}
 		return s.CreateStatusRecord(ctx, record)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return svc.GetOrder(ctx, id)
+}
+
+// PaymentFailed releases a coupon locked by an unpaid order and records the
+// failed payment without changing the immutable discount snapshot.
+func (svc *Service) PaymentFailed(ctx context.Context, id int64, operator string) (*model.Order, error) {
+	now := time.Now()
+	o, err := svc.store.GetOrder(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if o.ProcessStatus == model.OrderCompleted {
+		return nil, errs.FailedPrecondition("completed orders cannot release coupons")
+	}
+	err = svc.store.Tx(ctx, func(s store.Store) error {
+		if err := s.ReleaseOrderCoupon(ctx, id, now); err != nil {
+			return err
+		}
+		return s.CreateStatusRecord(ctx, &model.StatusRecord{OrderID: id, Action: model.ActionPayment, FromStatus: o.PaymentStatus, ToStatus: o.PaymentStatus, Operator: operator, Note: "payment failed", CreatedAt: now})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return svc.store.GetOrder(ctx, id)
 }
 
 func (svc *Service) PayOrder(ctx context.Context, id, amount int64, operator string) (*model.Order, error) {
@@ -377,6 +419,9 @@ func (svc *Service) maybeCompleteOrder(ctx context.Context, s store.Store, order
 		return nil
 	}
 	if err := s.UpdateOrderStatus(ctx, orderID, model.OrderConfirmed, model.OrderCompleted, nil); err != nil {
+		return err
+	}
+	if err := s.FinalizeOrderCoupon(ctx, orderID, now); err != nil {
 		return err
 	}
 	return s.CreateStatusRecord(ctx, &model.StatusRecord{

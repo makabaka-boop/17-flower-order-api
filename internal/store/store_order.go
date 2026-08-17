@@ -24,9 +24,9 @@ func (s *pgxStore) CreateOrder(ctx context.Context, o *model.Order, details []mo
 	return s.Tx(ctx, func(st Store) error {
 		tx := st.(*pgxStore)
 		err := tx.q.QueryRowContext(ctx,
-			`INSERT INTO orders (number, customer_id, florist_id, delivery_at, process_status, payment_status, total_amount, note)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, version, created_at, updated_at`,
-			o.Number, o.CustomerID, nullInt(o.FloristID), o.DeliveryAt, o.ProcessStatus, o.PaymentStatus, o.TotalAmount, o.Note).
+			`INSERT INTO orders (number, customer_id, florist_id, delivery_at, process_status, payment_status, total_amount, gross_amount, discount_amount, note)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, version, created_at, updated_at`,
+			o.Number, o.CustomerID, nullInt(o.FloristID), o.DeliveryAt, o.ProcessStatus, o.PaymentStatus, o.TotalAmount, o.GrossAmount, o.DiscountAmount, o.Note).
 			Scan(&o.ID, &o.Version, &o.CreatedAt, &o.UpdatedAt)
 		if err != nil {
 			return err
@@ -49,7 +49,7 @@ func (s *pgxStore) CreateOrder(ctx context.Context, o *model.Order, details []mo
 }
 
 const orderSelectCols = `o.id, o.number, o.customer_id, c.name, o.florist_id, f.name,
-	o.delivery_at, o.process_status, o.payment_status, o.total_amount, o.paid_amount,
+	o.delivery_at, o.process_status, o.payment_status, o.total_amount, o.paid_amount, o.gross_amount, o.discount_amount,
 	o.cancel_reason, o.note, o.confirmed_at, o.version, o.created_at, o.updated_at`
 
 const orderFrom = "orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN florists f ON f.id=o.florist_id"
@@ -60,7 +60,7 @@ func scanOrder(r scanner) (*model.Order, error) {
 	var floristName sql.NullString
 	var confirmedAt sql.NullTime
 	err := r.Scan(&o.ID, &o.Number, &o.CustomerID, &o.CustomerName, &floristID, &floristName,
-		&o.DeliveryAt, &o.ProcessStatus, &o.PaymentStatus, &o.TotalAmount, &o.PaidAmount,
+		&o.DeliveryAt, &o.ProcessStatus, &o.PaymentStatus, &o.TotalAmount, &o.PaidAmount, &o.GrossAmount, &o.DiscountAmount,
 		&o.CancelReason, &o.Note, &confirmedAt, &o.Version, &o.CreatedAt, &o.UpdatedAt)
 	if err != nil {
 		return nil, notFoundOrErr(err)
